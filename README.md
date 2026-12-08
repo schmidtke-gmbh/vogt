@@ -83,6 +83,24 @@ als geheime Netlify-Umgebungsvariable `GOOGLE_APPS_SCRIPT_WEBHOOK_URL` vor und
 wird nicht im Repository gespeichert. Das Feld `event_id` dient der
 Deduplizierung in der Tabelle.
 
+Dieselbe Function schickt bei `probetraining` und `firmenanfrage` zusätzlich ein
+Lead-Ereignis an die **Meta Conversions API** (`netlify/functions/lib/meta-capi.mjs`),
+aber nur, wenn im Formular `marketing_consent` = `1` steht, also die Person im
+Banner zugestimmt hat. E-Mail, Telefon und Name gehen nur als SHA-256-Hash raus.
+Tabelle und Meta laufen unabhängig: fällt eines aus, läuft das andere weiter.
+
+Netlify-Umgebungsvariablen dafür:
+
+| Variable | Pflicht | Inhalt |
+|---|---|---|
+| `META_CAPI_TOKEN` | ja | Zugriffsschlüssel aus dem Events Manager |
+| `META_TEST_EVENT_CODE` | nein | nur zum Testen, danach wieder löschen |
+| `META_PIXEL_ID` | nein | Standard `3270654256469271` |
+| `META_API_VERSION` | nein | Standard `v27.0` |
+
+Ohne Token sendet die Function nichts an Meta und schreibt nur ins Log.
+Nach jeder Änderung an den Variablen einmal neu deployen.
+
 ---
 
 ## Tracking und Datenschutz
@@ -95,7 +113,7 @@ Alles in `tracking.js`:
   `localStorage` unter `pr_consent_v1`. Widerruf über den Link
   „Cookie-Einstellungen", den das Skript selbst in den Footer setzt.
 - **Events:** `PageView` überall, `Lead` auf den Danke-Seiten für
-  Probetraining und Firmen, `Contact` bei Klick auf WhatsApp- und
+  Probetraining und Firmen (nur nach echter Einsendung im selben Tab, einmal), `Contact` bei Klick auf WhatsApp- und
   Telefonlinks, `FormularGestartet` bei der ersten Auswahl im Step-Formular.
   Bewerbungen feuern bewusst **kein** Lead-Event, sie würden die
   Anzeigenoptimierung verfälschen.
@@ -124,7 +142,7 @@ prConsentOpen()    // Banner erneut öffnen
 ## Offene Punkte
 
 - Domain-Verifizierung im Meta Business Portfolio
-- Meta Conversions API über eine Netlify Function, Deduplizierung über `event_id`
+- `META_CAPI_TOKEN` in Netlify hinterlegen, damit die Conversions API sendet
 - Google Analytics 4 ist in der Datenschutzerklärung bereits beschrieben,
   technisch aber noch nicht eingebunden
 - Rechtsprüfung von Impressum und Datenschutzerklärung durch den Betreiber

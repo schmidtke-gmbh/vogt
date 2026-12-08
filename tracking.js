@@ -1,12 +1,13 @@
 /* =========================================================
    Punchrocks / Sportakademie Vogt
-   Meta-Pixel, Conversion-Events, Herkunftserfassung
-   und Instagram-Einbettungen.
+   Einwilligung (eigener Banner), Meta-Pixel, Conversion-Events,
+   Herkunftserfassung und Instagram-Einbettungen.
 
-   Die Einwilligung verwaltet Cookiebot (Cybot A/S).
-   Dieses Skript wertet ausschliesslich den Zustand aus, den
-   Cookiebot meldet, und laedt nichts ohne Einwilligung in der
-   Kategorie "Marketing".
+   Ohne aktive Zustimmung im Banner wird nichts von Meta geladen:
+   kein Pixel, kein Instagram-Skript, keine Cookies von Meta.
+   Die Entscheidung liegt rund sechs Monate im localStorage unter
+   "pr_consent_v1" und laesst sich ueber "Cookie-Einstellungen"
+   jederzeit aendern.
    ========================================================= */
 (function () {
   'use strict';
@@ -14,27 +15,138 @@
   var PIXEL_ID = '3270654256469271';
 
   /* =========================================================
-     Einwilligung: Zustand von Cookiebot
+     Einwilligung
      ========================================================= */
-  function marketingErlaubt() {
+  var CONSENT_KEY = 'pr_consent_v1';
+  var CONSENT_MAX_AGE = 182 * 24 * 60 * 60 * 1000; /* rund sechs Monate */
+  var memConsent = null; /* Ersatz, falls der Browser keinen localStorage erlaubt */
+
+  function readConsent() {
     try {
-      return !!(window.Cookiebot && window.Cookiebot.consent && window.Cookiebot.consent.marketing);
-    } catch (e) { return false; }
+      var raw = localStorage.getItem(CONSENT_KEY);
+      if (!raw) return memConsent;
+      var c = JSON.parse(raw);
+      if (!c || (c.s !== 'granted' && c.s !== 'denied') || typeof c.t !== 'number') return memConsent;
+      if (Date.now() - c.t > CONSENT_MAX_AGE) {
+        localStorage.removeItem(CONSENT_KEY);
+        return null;
+      }
+      return c.s;
+    } catch (e) { return memConsent; }
   }
 
-  function statistikErlaubt() {
-    try {
-      return !!(window.Cookiebot && window.Cookiebot.consent && window.Cookiebot.consent.statistics);
-    } catch (e) { return false; }
+  function writeConsent(state) {
+    memConsent = state;
+    try { localStorage.setItem(CONSENT_KEY, JSON.stringify({ s: state, t: Date.now() })); } catch (e) {}
   }
 
-  /* Cookiebot-Dialog erneut oeffnen (Widerruf und Aenderung) */
-  function einstellungenOeffnen() {
-    if (window.Cookiebot && typeof window.Cookiebot.renew === 'function') {
-      window.Cookiebot.renew();
-      return true;
+  function marketingErlaubt() { return readConsent() === 'granted'; }
+
+  /* Cookies, die das Pixel setzt, beim Widerruf wieder entfernen */
+  function clearMetaCookies() {
+    var host = location.hostname.replace(/^www\./, '');
+    ['_fbp', '_fbc'].forEach(function (n) {
+      var del = n + '=; Max-Age=0; path=/';
+      document.cookie = del;
+      document.cookie = del + '; domain=' + host;
+      document.cookie = del + '; domain=.' + host;
+    });
+  }
+
+  /* =========================================================
+     Banner
+     Beide Schaltflaechen gleich gross und auf derselben Ebene,
+     "Nur notwendige" ist so leicht erreichbar wie "Akzeptieren".
+     ========================================================= */
+  var BANNER_CSS = ''
+    + '.pc-banner{position:fixed;left:16px;right:16px;bottom:max(16px,env(safe-area-inset-bottom));z-index:2147483000;'
+    + 'max-width:560px;margin:0 auto;background:#F7F4EE;color:#1A1A1A;border-radius:18px;'
+    + 'box-shadow:0 18px 50px rgba(0,0,0,.45);padding:20px 20px 18px;'
+    + "font-family:'Montserrat',system-ui,sans-serif;font-size:14.5px;line-height:1.5;text-align:left}"
+    + '.pc-banner[hidden]{display:none}'
+    + ".pc-banner h2{font-family:'Anton',sans-serif;font-weight:400;text-transform:uppercase;letter-spacing:.045em;"
+    + 'font-size:20px;line-height:1.15;margin:0 0 8px;color:#1A1A1A}'
+    + '.pc-banner p{margin:0 0 14px}'
+    + '.pc-banner a{color:#1A1A1A;text-decoration:underline;text-underline-offset:2px}'
+    + '.pc-banner__btns{display:flex;gap:10px;flex-wrap:wrap}'
+    + '.pc-banner__btns button{flex:1 1 160px;min-height:48px;border-radius:999px;border:2px solid #1A1A1A;'
+    + "padding:12px 16px;font:800 13.5px/1.2 'Montserrat',system-ui,sans-serif;letter-spacing:.06em;"
+    + 'text-transform:uppercase;cursor:pointer;color:#1A1A1A}'
+    + '.pc-banner__yes{background:#E0A92B;border-color:#E0A92B!important}'
+    + '.pc-banner__no{background:transparent}'
+    + '.pc-banner__btns button:focus-visible{outline:3px solid #1A1A1A;outline-offset:2px}'
+    + '@media(max-width:760px){body.pc-consent-open .m-sticky{display:none}}';
+
+  var bannerEl = null;
+
+  function buildBanner() {
+    if (bannerEl) return bannerEl;
+    var st = document.createElement('style');
+    st.textContent = BANNER_CSS;
+    document.head.appendChild(st);
+
+    bannerEl = document.createElement('div');
+    bannerEl.className = 'pc-banner';
+    bannerEl.id = 'pcConsent';
+    bannerEl.hidden = true;
+    bannerEl.setAttribute('role', 'dialog');
+    bannerEl.setAttribute('aria-labelledby', 'pcConsentTitle');
+    bannerEl.setAttribute('aria-describedby', 'pcConsentText');
+    bannerEl.innerHTML = ''
+      + '<h2 id="pcConsentTitle">Cookies &amp; Werbung</h2>'
+      + '<p id="pcConsentText">Mit deiner Zustimmung nutzen wir das Meta-Pixel, um zu messen, wie gut unsere Anzeigen '
+      + 'auf Facebook und Instagram funktionieren, und laden die Instagram-Videos auf unserer Startseite. '
+      + 'Dabei werden Daten an Meta &uuml;bertragen, auch in die USA. Du kannst deine Wahl jederzeit unter '
+      + '&bdquo;Cookie-Einstellungen&ldquo; &auml;ndern. Mehr in der <a href="datenschutz.html#consent">Datenschutzerkl&auml;rung</a>.</p>'
+      + '<div class="pc-banner__btns">'
+      + '<button type="button" class="pc-banner__no" data-pc-consent="denied">Nur notwendige</button>'
+      + '<button type="button" class="pc-banner__yes" data-pc-consent="granted">Akzeptieren</button>'
+      + '</div>';
+
+    bannerEl.querySelectorAll('[data-pc-consent]').forEach(function (b) {
+      b.addEventListener('click', function () { decide(b.getAttribute('data-pc-consent')); });
+    });
+    document.body.appendChild(bannerEl);
+    return bannerEl;
+  }
+
+  function setOpen(offen) {
+    if (document.body) document.body.classList.toggle('pc-consent-open', !!offen);
+  }
+
+  function openBanner(fokus) {
+    var el = buildBanner();
+    el.hidden = false;
+    setOpen(true);
+    if (fokus) {
+      var first = el.querySelector('button');
+      if (first) first.focus();
     }
-    return false;
+  }
+
+  function closeBanner() {
+    if (bannerEl) bannerEl.hidden = true;
+    setOpen(false);
+  }
+
+  function decide(state) {
+    var before = readConsent();
+    writeConsent(state);
+    closeBanner();
+    if (state === 'granted') {
+      loadPixel();
+      igActivateAll();
+    } else if (before === 'granted' || pixelLoaded) {
+      /* Widerruf: Pixel und Instagram aus der laufenden Seite entfernen */
+      clearMetaCookies();
+      location.reload();
+    }
+  }
+
+  /* Banner erneut oeffnen (Widerruf und Aenderung) */
+  function einstellungenOeffnen() {
+    openBanner(true);
+    return true;
   }
 
   /* =========================================================
@@ -126,7 +238,43 @@
   }
 
   /* =========================================================
-     Event-ID fuer die spaetere Conversions-API-Deduplizierung
+     Felder fuer die Conversions API (netlify/functions):
+     Einwilligungsstatus sowie die Kennungen _fbp und _fbc.
+     Ohne Marketing-Einwilligung bleiben fbp und fbc leer und der
+     Server sendet nichts an Meta.
+     ========================================================= */
+  function readCookie(name) {
+    try {
+      var m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+      return m ? decodeURIComponent(m[1]) : '';
+    } catch (e) { return ''; }
+  }
+
+  function fillMetaFields(form) {
+    var ok = marketingErlaubt();
+    var fbc = ok ? readCookie('_fbc') : '';
+    if (ok && !fbc) {
+      /* Kein _fbc-Cookie, aber die Person kam ueber eine Meta-Anzeige:
+         fbc nach Metas Schema aus der Klick-Kennung bilden. */
+      var a = captureAttribution();
+      if (a.click_typ === 'fbclid' && a.click_id) {
+        fbc = 'fb.1.' + (Date.parse(a.erstkontakt) || Date.now()) + '.' + a.click_id;
+      }
+    }
+    var values = {
+      marketing_consent: ok ? '1' : '0',
+      fbp: ok ? readCookie('_fbp') : '',
+      fbc: fbc
+    };
+    Object.keys(values).forEach(function (name) {
+      var field = form.querySelector('input[name="' + name + '"]');
+      if (field) field.value = values[name];
+    });
+  }
+
+  /* =========================================================
+     Event-ID fuer die Deduplizierung zwischen Pixel und
+     Conversions API
      ========================================================= */
   function newEventId() {
     try {
@@ -170,21 +318,22 @@
     pageEventsFired = true;
 
     var path = location.pathname.toLowerCase();
-
+    var lead = null;
     if (path.indexOf('danke-probetraining') > -1) {
-      fbq('track', 'Lead', {
-        content_name: 'Probetraining',
-        content_category: 'probetraining',
-        value: 0.00,
-        currency: 'EUR'
-      }, { eventID: takeEventId() || newEventId() });
+      lead = { content_name: 'Probetraining', content_category: 'probetraining' };
     } else if (path.indexOf('danke-firmen') > -1) {
-      fbq('track', 'Lead', {
-        content_name: 'Firmenanfrage',
-        content_category: 'firmen',
-        value: 0.00,
-        currency: 'EUR'
-      }, { eventID: takeEventId() || newEventId() });
+      lead = { content_name: 'Firmenanfrage', content_category: 'firmen' };
+    }
+
+    if (lead) {
+      /* Lead nur nach einer echten Einsendung in diesem Tab und nur
+         einmal: Neuladen oder Direktaufruf der Danke-Seite zaehlen nicht.
+         Die ID ist dieselbe, die mit dem Formular an den Server geht. */
+      var id = takeEventId();
+      if (!id) return;
+      lead.value = 0.00;
+      lead.currency = 'EUR';
+      fbq('track', 'Lead', lead, { eventID: id });
     } else if (path.indexOf('danke-bewerbung') > -1) {
       /* Bewerbungen sind bewusst KEIN Lead-Event: sie wuerden die Ad-Optimierung verfaelschen. */
       fbq('trackCustom', 'Bewerbung', { content_name: 'Blitzbewerbung' });
@@ -216,7 +365,7 @@
       }
     }, true);
 
-    /* Event-ID und Herkunft in die Formulare schreiben.
+    /* Event-ID, Herkunft und Meta-Felder in die Formulare schreiben.
        Wichtig: Netlify entfernt beim Deploy das Attribut data-netlify aus dem
        ausgelieferten HTML. Deshalb erkennen wir die Formulare am versteckten
        Feld "form-name", das Netlify stehen laesst. */
@@ -228,6 +377,7 @@
         if (field) field.value = id;
         storeEventId(id);
         fillAttributionFields(form);
+        fillMetaFields(form);
       }, true);
     });
   }
@@ -251,9 +401,6 @@
     var s = document.createElement('script');
     s.id = 'igEmbedJs';
     s.async = true;
-    /* Der Klick auf das Vorschaubild ist die Einwilligung fuer genau dieses
-       Video. Cookiebot soll dieses Skript deshalb nicht zusaetzlich blocken. */
-    s.setAttribute('data-cookieconsent', 'ignore');
     s.src = 'https://www.instagram.com/embed.js';
     s.onload = cb;
     s.onerror = function () {
@@ -334,7 +481,7 @@
       link.textContent = 'Cookie-Einstellungen';
       link.addEventListener('click', function (e) {
         e.preventDefault();
-        if (!einstellungenOeffnen()) location.href = 'datenschutz.html#consent';
+        einstellungenOeffnen();
       });
       a.parentNode.insertBefore(link, a.nextSibling);
       a.parentNode.insertBefore(sep, link);
@@ -346,37 +493,6 @@
   }
 
   /* =========================================================
-     Reaktion auf die Einwilligung
-     ========================================================= */
-  function consentAuswerten() {
-    if (marketingErlaubt()) {
-      loadPixel();
-      igActivateAll();
-    }
-  }
-
-  window.addEventListener('CookiebotOnConsentReady', consentAuswerten);
-  window.addEventListener('CookiebotOnAccept', consentAuswerten);
-  window.addEventListener('CookiebotOnDecline', function () { /* nichts laden */ });
-
-  /* Solange der Einwilligungsdialog offen ist, blenden wir die mobile
-     Aktionsleiste aus. Sonst liegen zwei Leisten uebereinander. */
-  function dialogOffen(offen) {
-    if (!document.body) return;
-    document.body.classList.toggle('cb-dialog-open', !!offen);
-  }
-  window.addEventListener('CookiebotOnDialogDisplay', function () { dialogOffen(true); });
-  window.addEventListener('CookiebotOnDialogInit', function () {
-    /* Cookiebot meldet den Dialog als initialisiert, auch wenn er verborgen bleibt. */
-    setTimeout(function () {
-      var d = document.getElementById('CybotCookiebotDialog');
-      dialogOffen(d && d.offsetParent !== null);
-    }, 60);
-  });
-  window.addEventListener('CookiebotOnAccept', function () { dialogOffen(false); });
-  window.addEventListener('CookiebotOnDecline', function () { dialogOffen(false); });
-
-  /* =========================================================
      Start
      ========================================================= */
   function init() {
@@ -384,8 +500,14 @@
     bindInteractionEvents();
     addSettingsLink();
     bindIgEmbeds();
-    /* Falls Cookiebot bereits vor diesem Skript fertig war */
-    consentAuswerten();
+
+    var c = readConsent();
+    if (c === 'granted') {
+      loadPixel();
+      igActivateAll();
+    } else if (c !== 'denied') {
+      openBanner(false);
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
@@ -393,10 +515,16 @@
 
   /* Hilfen zum Testen in der Browser-Konsole */
   window.prConsentOpen = einstellungenOeffnen;
+  window.prConsentReset = function () {
+    try { localStorage.removeItem(CONSENT_KEY); } catch (e) {}
+    memConsent = null;
+    clearMetaCookies();
+    location.reload();
+  };
   window.prConsentStatus = function () {
     return {
+      entscheidung: readConsent(),
       marketing: marketingErlaubt(),
-      statistik: statistikErlaubt(),
       pixelGeladen: pixelLoaded
     };
   };
