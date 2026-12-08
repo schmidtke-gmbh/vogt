@@ -471,7 +471,10 @@
      Widerrufs-Link im Footer
      ========================================================= */
   function addSettingsLink() {
-    document.querySelectorAll('a[href="datenschutz.html"]').forEach(function (a) {
+    /* Netlify schreibt "datenschutz.html" beim Ausliefern zu "/datenschutz" um,
+       deshalb alle Schreibweisen erkennen. */
+    document.querySelectorAll('a[href]').forEach(function (a) {
+      if (!/^\/?datenschutz(\.html)?$/.test(a.getAttribute('href') || '')) return;
       if (a.closest('.ig-ph')) return;
       if (a.parentNode.querySelector('.pc-settings-link')) return;
       var sep = document.createTextNode(' · ');
@@ -496,6 +499,13 @@
      Start
      ========================================================= */
   function init() {
+    /* Altes Einwilligungs-Cookie von Cookiebot aufraeumen, es wird nicht mehr gelesen */
+    if (/(?:^|; )CookieConsent=/.test(document.cookie)) {
+      var host = location.hostname.replace(/^www\./, '');
+      ['', '; domain=' + host, '; domain=.' + host].forEach(function (d) {
+        document.cookie = 'CookieConsent=; Max-Age=0; path=/' + d;
+      });
+    }
     captureAttribution();
     bindInteractionEvents();
     addSettingsLink();
